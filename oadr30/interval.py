@@ -11,7 +11,10 @@ from .descriptors import EventPayloadDescriptor
 from .datetime_util import ISO8601_DT
 from .config import OADR3Config
 from datetime import datetime, timezone
-import random
+import hashlib, os
+
+# makes randomizeStart offsets differ between VENs, see OADR3Config.randomize_seed
+_PROCESS_SEED = os.urandom(8).hex()
 
 class IntervalPeriod(dict):
     """
@@ -32,7 +35,7 @@ class IntervalPeriod(dict):
             if 'duration' in self:
                 if self['duration'] is not None and not isinstance(self['duration'], str):
                     raise ValueError("duration must be a string in duration format or None")
-            if 'randomizedStart' in self: 
+            if 'randomizeStart' in self:
                 if self['randomizeStart'] is not None and not isinstance(self['randomizeStart'], str):
                     raise ValueError("randomizeStart must be a string in duration format or None")
         except Exception as ex:
@@ -44,11 +47,7 @@ class IntervalPeriod(dict):
         '''
         try:
             iso_date = self['start']
-            iso = ISO8601_DT(iso_date)
-            randomized_start= self.getRandomizedStart()
-            if randomized_start != 0:
-                iso.addSeconds(randomized_start, True)
-            return iso
+            return ISO8601_DT(iso_date)
         except Exception as ex:
             return None
 
@@ -63,17 +62,35 @@ class IntervalPeriod(dict):
         except Exception as ex:
             return None
 
-    def getRandomizedStart(self):
+    def getRandomizeStartBound(self)->float:
         '''
-            Returns the randomized start seconds
+            Returns the randomizeStart range in seconds (scaled by duration_scale), 0 if none
         '''
         try:
-            duration =  self['randomizedStart']
-            iso = ISO8601_DT(duration)
-            return random.randint(0, iso.toSeconds)
+            duration = self['randomizeStart']
+            if not duration:
+                return 0.0
+            seconds = ISO8601_DT(duration).toSeconds()
+            if seconds <= 0:
+                return 0.0
+            return seconds*OADR3Config.duration_scale
         except Exception as ex:
-            return 0
-        
+            return 0.0
+
+    def getRandomizedStart(self, key:str)->float:
+        '''
+            Returns an offset in seconds, positive or negative, within the randomizeStart range.
+            The same key always returns the same offset, so that the start times do not change
+            every time the events are read again. key must identify the event and the draw
+        '''
+        bound = self.getRandomizeStartBound()
+        if bound == 0 or not OADR3Config.randomize_start or OADR3Config.events_start_now:
+            return 0.0
+        seed = OADR3Config.randomize_seed or _PROCESS_SEED
+        digest = hashlib.sha256(f"{seed}|{key}|{bound}".encode()).digest()
+        unit = int.from_bytes(digest[:8], 'big') / 2**64
+        return (2*unit - 1) * bound
+
 #    def __repr__(self):
 #        return (f"IntervalPeriod(start={self.start}, duration={self.duration}, "
 #       f"randomizeStart={self.randomizeStart})")
@@ -83,12 +100,14 @@ class Interval(dict):
     An object defining a temporal window and a list of valuesMaps.
     If intervalPeriod is present, it may set temporal aspects of the interval or override event.intervalPeriod.
     """
-    def __init__(self, json_data, index:int, global_interval_period:IntervalPeriod , global_payload_descriptor:list ): 
+    def __init__(self, json_data, index:int, global_interval_period:IntervalPeriod , global_payload_descriptor:list, start_offset:float=0.0):
         '''
             index must start from 0
+            start_offset is the randomizeStart offset in seconds that shifts this interval's start
         '''
         try:
             super().__init__(json_data)
+            self.start_offset = start_offset
             self.global_interval_period = global_interval_period
             self.global_payload_descriptor = global_payload_descriptor
             self.index=0 if index < 0 else index
@@ -111,6 +130,8 @@ class Interval(dict):
                 return values
 
             startTime:ISO8601_DT=ip.getStartTime()
+            if self.start_offset:
+                startTime = startTime.addSeconds(self.start_offset)
             duration=ip.getDuration()
             for pd in self['payloads']:
                 if self.is_global_interval_period:

@@ -138,9 +138,17 @@ class Event(dict):
     def getIntervals(self)->list:
         try:
           intervals=[]
+          event_period = self.getIntervalPeriod()
+          descriptors = self.getEventPayloadDescriptors()
+          # randomizeStart: one offset for the event. An interval that sets its own randomizeStart
+          # draws again, and that offset applies to it and to the intervals after it.
+          offset = event_period.getRandomizedStart(f"{self.getId()}|event") if event_period else 0.0
           index=0
           for intrv in self['intervals']:
-            intervals.append(Interval(intrv, index, self.getIntervalPeriod(), self.getEventPayloadDescriptors()))
+            own = intrv.get('intervalPeriod') if isinstance(intrv, dict) else None
+            if isinstance(own, dict) and own.get('randomizeStart'):
+              offset = IntervalPeriod(own).getRandomizedStart(f"{self.getId()}|interval|{index}")
+            intervals.append(Interval(intrv, index, event_period, descriptors, offset))
             index+=1
           return intervals
         except Exception as ex:

@@ -22,6 +22,19 @@ class OADR3Config:
     events_start_now=False
 
     '''
+       Apply randomizeStart to interval start times as described in the OpenADR 3.1 User Guide.
+       Never applied while events_start_now is True, because the start times are then mocked up.
+    '''
+    randomize_start=True
+
+    '''
+       Seed that makes randomizeStart offsets differ between VENs. If None, a random value
+       chosen when the module is loaded is used, so offsets stay the same for the life of the process.
+       Set it to something unique per VEN (for example a device id) to keep offsets across restarts.
+    '''
+    randomize_seed=None
+
+    '''
        Relative Path to ven peristence file
     '''
     ven_persistence_file="ven.json"
